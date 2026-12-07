@@ -32,7 +32,7 @@ func loadConfig(home string) Config {
 	cfg := Config{
 		OpencodeDBPath:       filepath.Join(home, ".local", "share", "opencode", "opencode.db"),
 		ClaudeProjectsDir:    filepath.Join(home, ".claude", "projects"),
-		HumanReminderMinutes: 120,
+		HumanReminderMinutes: 30,
 		IngestEnabled:        true,
 		TickInterval:         60 * time.Second,
 	}

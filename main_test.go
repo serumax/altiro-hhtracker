@@ -628,7 +628,7 @@ func TestHhTrackingUnknownToolsDoNotAdvanceHumanClock(t *testing.T) {
 	if err := json.Unmarshal([]byte(textOf(t, result)), &human); err != nil {
 		t.Fatal(err)
 	}
-	if !human.Ask || human.Pending != "continuity" {
-		t.Fatalf("confirmed human did not see gap: %+v", human)
+	if human.Ask || human.Pending != "" {
+		t.Fatalf("long gap must never raise a question: %+v", human)
 	}
 }

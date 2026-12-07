@@ -55,9 +55,7 @@ CREATE TABLE IF NOT EXISTS tracking_contexts (
  pending TEXT NOT NULL DEFAULT '',
  claim_owner TEXT NOT NULL DEFAULT '',
  claim_token TEXT NOT NULL DEFAULT '',
- claim_expires_at INTEGER NOT NULL DEFAULT 0,
- gap_started_at INTEGER,
- gap_ended_at INTEGER
+ claim_expires_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS tracking_workspaces (
@@ -119,8 +117,8 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("openDB schema: %w", err)
 	}
-	// Databases created before the continuity answer lack the gap columns.
-	for _, column := range []string{"gap_started_at", "gap_ended_at"} {
+	// Databases created before the stopwatch lack its column.
+	for _, column := range []string{"counter_entry_id"} {
 		var count int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('tracking_contexts') WHERE name=?`, column).Scan(&count); err != nil {
 			db.Close()
@@ -179,6 +177,53 @@ func insertOpen(db *sql.DB, descripcion, proyecto string) (int64, string, error)
 	}
 	id, err := res.LastInsertId()
 	return id, inicio, err
+}
+
+// counterDescripcion names the entry that the stopwatch opens by itself.
+const counterDescripcion = "Cronómetro automático"
+
+// counterIdleSummary is the resumen of a stopwatch stopped by inactivity.
+const counterIdleSummary = "Cronómetro detenido tras 30 minutos sin actividad; cerrado a la última actividad."
+
+// insertCounterTx opens the stopwatch entry of a project at the given time.
+func insertCounterTx(tx *sql.Tx, proyecto string, at time.Time) (int64, error) {
+	res, err := tx.Exec(
+		`INSERT INTO entries (descripcion, proyecto, inicio, estado) VALUES (?, ?, ?, 'abierto')`,
+		counterDescripcion, proyecto, at.Local().Format(tsLayout),
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// closeEntryAtTx closes an open entry at the given time inside a transaction.
+// An entry that is already closed is left alone.
+func closeEntryAtTx(tx *sql.Tx, id int64, at time.Time, resumen string) error {
+	var inicio string
+	err := tx.QueryRow(`SELECT inicio FROM entries WHERE id=? AND estado='abierto'`, id).Scan(&inicio)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	start, err := parseTS(inicio)
+	if err != nil {
+		return fmt.Errorf("entry #%d: invalid start: %w", id, err)
+	}
+	// Start is stored in microseconds and the human clock in milliseconds, so the
+	// idle close point can fall up to 1ms before a stopwatch that started at the same event.
+	if at.Before(start) && start.Sub(at) < time.Millisecond {
+		at = start
+	}
+	hours, err := elapsedHours(start, at)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE entries SET estado='cerrado', fin=?, duracion_hh=?, resumen=? WHERE id=? AND estado='abierto'`,
+		at.Local().Format(tsLayout), hours, resumen, id)
+	return err
 }
 
 // closeEntry marks an open entry as cerrado, computes duracion_hh, and returns the updated entry.

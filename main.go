@@ -174,8 +174,8 @@ func main() {
 	), hhCostosHandler(db))
 
 	s.AddTool(mcp.NewTool("hh_tracking",
-		mcp.WithDescription("Check shared project context using confirmed root human events. Never opens or closes hour entries. Initialize missing projects or resolve continuity questions using the owning claim token."),
-		mcp.WithString("action", mcp.Description("check (default), initialize or resolve")),
+		mcp.WithDescription("Check shared project context using confirmed root human events. Never opens or closes task entries. Initialize missing projects, and stop the project stopwatch when the user says the work is finished."),
+		mcp.WithString("action", mcp.Description("check (default), initialize or stop. stop ends the project stopwatch now; use it only when the user says the work is finished.")),
 		mcp.WithString("project", mcp.Description("Confirmed canonical project name; cwd marker takes precedence")),
 		mcp.WithString("cwd", mcp.Description("Local workspace directory; initialized context is reused across chats")),
 		mcp.WithString("client", mcp.Required()),
@@ -184,8 +184,7 @@ func main() {
 		mcp.WithString("event_type", mcp.Description("human_prompt only for an actual human message; tool, stop and unknown never advance human time")),
 		mcp.WithBoolean("confirmed_human", mcp.Description("Explicit provenance assertion, not inferred from a tool invocation")),
 		mcp.WithBoolean("root", mcp.Description("Only the root orchestrator may assert ownership, never a subagent")),
-		mcp.WithString("claim_token", mcp.Description("Owning chat token from the pending question; required to resolve")),
-		mcp.WithBoolean("worked", mcp.Description("Required to resolve continuity: the user's answer. true keeps the gap's hours; false closes open entries at the last activity and reopens them at the return")),
+		mcp.WithString("claim_token", mcp.Description("Owning chat token from the pending initialization question")),
 	), hhTrackingHandler(db, cfg))
 
 	startWorker(db, cfg)
@@ -541,10 +540,6 @@ func hhTrackingHandler(db *sql.DB, cfg Config) server.ToolHandlerFunc {
 			Action: req.GetString("action", "check"), Project: req.GetString("project", ""), Cwd: req.GetString("cwd", ""),
 			Client: req.GetString("client", ""), Chat: req.GetString("chat", ""), EventID: req.GetString("event_id", ""),
 			EventType: req.GetString("event_type", "unknown"), ConfirmedHuman: req.GetBool("confirmed_human", false), Root: req.GetBool("root", false), ClaimToken: req.GetString("claim_token", ""),
-		}
-		if _, ok := req.GetArguments()["worked"]; ok {
-			worked := req.GetBool("worked", false)
-			input.Worked = &worked
 		}
 		result, err := trackProject(db, input, time.Now(), time.Duration(cfg.HumanReminderMinutes)*time.Minute)
 		if err != nil {

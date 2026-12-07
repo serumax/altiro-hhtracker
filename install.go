@@ -22,21 +22,9 @@ func runCommand(name string, args ...string) ([]byte, error) {
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 
-// mergeCodexHooks changes only our marked UserPromptSubmit handler. Other
-// events, group fields and unknown JSON values remain semantically unchanged.
-func mergeCodexHooks(raw []byte, executable string) ([]byte, error) {
-	if !filepath.IsAbs(executable) {
-		return nil, fmt.Errorf("hook executable must be absolute")
-	}
-	document := map[string]json.RawMessage{}
-	if raw != nil {
-		if err := validateJSONObject(raw); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(raw, &document); err != nil {
-			return nil, err
-		}
-	}
+// parseHookEvents returns the hooks object and validates every nested event,
+// group and handler before any caller mutates the document.
+func parseHookEvents(document map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	events := map[string]json.RawMessage{}
 	if block, ok := document["hooks"]; ok {
 		if err := json.Unmarshal(block, &events); err != nil || events == nil {
@@ -73,6 +61,28 @@ func mergeCodexHooks(raw []byte, executable string) ([]byte, error) {
 				}
 			}
 		}
+	}
+	return events, nil
+}
+
+// mergeCodexHooks changes only our marked UserPromptSubmit handler. Other
+// events, group fields and unknown JSON values remain semantically unchanged.
+func mergeCodexHooks(raw []byte, executable string) ([]byte, error) {
+	if !filepath.IsAbs(executable) {
+		return nil, fmt.Errorf("hook executable must be absolute")
+	}
+	document := map[string]json.RawMessage{}
+	if raw != nil {
+		if err := validateJSONObject(raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &document); err != nil {
+			return nil, err
+		}
+	}
+	events, err := parseHookEvents(document)
+	if err != nil {
+		return nil, err
 	}
 	var groups []map[string]json.RawMessage
 	if eventRaw, ok := events["UserPromptSubmit"]; ok {
@@ -117,6 +127,92 @@ func mergeCodexHooks(raw []byte, executable string) ([]byte, error) {
 		return nil, err
 	}
 	return append(result, '\n'), nil
+}
+
+// isClaudeTrackerHandler identifies only handlers created for `hook claude`
+// by this tool; other commands and Codex handlers are never matched.
+func isClaudeTrackerHandler(handler map[string]json.RawMessage) bool {
+	var command string
+	if err := json.Unmarshal(handler["command"], &command); err != nil {
+		return false
+	}
+	return strings.Contains(command, "altiro-hhtracker") && strings.HasSuffix(command, "hook claude")
+}
+
+// mergeClaudeHooks ensures exactly one handler owned by this tool under
+// hooks.UserPromptSubmit, in its own group when newly added. Other settings
+// keys, events, groups and handlers remain semantically unchanged.
+func mergeClaudeHooks(raw []byte, executable string) ([]byte, error) {
+	if !filepath.IsAbs(executable) {
+		return nil, fmt.Errorf("hook executable must be absolute")
+	}
+	document := map[string]json.RawMessage{}
+	if raw != nil {
+		if err := validateJSONObject(raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &document); err != nil {
+			return nil, err
+		}
+	}
+	events, err := parseHookEvents(document)
+	if err != nil {
+		return nil, err
+	}
+	var groups []map[string]json.RawMessage
+	if eventRaw, ok := events["UserPromptSubmit"]; ok {
+		json.Unmarshal(eventRaw, &groups)
+	}
+	owned := map[string]json.RawMessage{}
+	owned["type"], _ = json.Marshal("command")
+	owned["command"], _ = json.Marshal(shellQuote(executable) + " hook claude")
+	owned["timeout"], _ = json.Marshal(10)
+	found := false
+	for _, group := range groups {
+		var handlers []map[string]json.RawMessage
+		json.Unmarshal(group["hooks"], &handlers)
+		kept := []map[string]json.RawMessage{}
+		for _, handler := range handlers {
+			if !isClaudeTrackerHandler(handler) {
+				kept = append(kept, handler)
+				continue
+			}
+			// Keep only the first owned handler; older copies are dropped.
+			if !found {
+				kept = append(kept, owned)
+				found = true
+			}
+		}
+		group["hooks"], _ = json.Marshal(kept)
+	}
+	if !found {
+		handlerRaw, _ := json.Marshal([]map[string]json.RawMessage{owned})
+		groups = append(groups, map[string]json.RawMessage{"hooks": handlerRaw})
+	}
+	events["UserPromptSubmit"], _ = json.Marshal(groups)
+	document["hooks"], _ = json.Marshal(events)
+	result, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(result, '\n'), nil
+}
+
+// installClaudeHook merges the owned UserPromptSubmit handler into a Claude
+// Code settings file. A missing file is created with only the hooks object.
+func installClaudeHook(settingsPath, executable string) error {
+	original, _, mode, err := readInstallFile(settingsPath)
+	if err != nil {
+		return err
+	}
+	updated, err := mergeClaudeHooks(original, executable)
+	if err != nil {
+		return fmt.Errorf("Claude settings refused: %w", err)
+	}
+	if bytes.Equal(original, updated) {
+		return nil
+	}
+	return atomicInstallWrite(settingsPath, updated, mode)
 }
 
 func installCodex(codexHome, executable string, run commandRunner) error {
@@ -253,8 +349,11 @@ func installClients(home, codexHome, executable string, lookup func(string) (str
 		if err := registerClaude(run); err != nil {
 			fmt.Fprintf(output, "Claude Code: ERROR — %v\n", err)
 			failed++
+		} else if err := installClaudeHook(filepath.Join(home, ".claude", "settings.json"), executable); err != nil {
+			fmt.Fprintf(output, "Claude Code: ERROR — MCP registered, hook not installed: %v\n", err)
+			failed++
 		} else {
-			fmt.Fprintln(output, "Claude Code: MCP registered (instruction-driven tracking).")
+			fmt.Fprintln(output, "Claude Code: MCP registered and UserPromptSubmit hook installed.")
 			succeeded++
 		}
 	}

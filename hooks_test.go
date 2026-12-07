@@ -296,10 +296,10 @@ func TestCodexExecutableHookAndMCPWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(call("hh_tracking", input)), &shared); err != nil {
 		t.Fatal(err)
 	}
-	if shared.Ask || !shared.Initialized || len(shared.TaskIDs) != 1 || shared.TaskIDs[0] != 1 {
+	if shared.Ask || !shared.Initialized || len(shared.TaskIDs) != 1 || shared.TaskIDs[0] != 2 {
 		t.Fatalf("continued chat repeated question or lost task: %+v", shared)
 	}
-	if text := call("hh_close", map[string]any{"entry_id": 1, "resumen": "implemented and verified"}); strings.Contains(text, "ERROR") {
+	if text := call("hh_close", map[string]any{"entry_id": 2, "resumen": "implemented and verified"}); strings.Contains(text, "ERROR") {
 		t.Fatal(text)
 	}
 	db, err := openDB(filepath.Join(home, ".hh-tracker", "hh.db"))
@@ -307,28 +307,21 @@ func TestCodexExecutableHookAndMCPWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	entry, err := getEntry(db, 1)
+	// Entry 1 is the project stopwatch started by initialization; entry 2 is the task.
+	entry, err := getEntry(db, 2)
 	if err != nil || entry.Estado != "cerrado" {
 		t.Fatalf("task not recorded: %+v %v", entry, err)
 	}
-	// A gap is only asked about while hours are running.
+	// A long gap never raises a question: the stopwatch simply stops at the last activity.
 	insertOpen(db, "next task", shared.Project)
 	input.EventID = "after-gap:human"
 	gap := trackAt(t, db, input, time.Now().Add(2*time.Hour+time.Minute))
-	if !gap.Ask || gap.Pending != "continuity" {
-		t.Fatalf("deterministic gap missed: %+v", gap)
+	if gap.Ask || gap.Pending != "" {
+		t.Fatalf("long gap raised a question: %+v", gap)
 	}
-	input.Action = "resolve"
-	input.EventID = "resolved-gap:human"
-	input.Worked = boolPtr(true)
-	input.ClaimToken = gap.ClaimToken
-	resolved := trackAt(t, db, input, time.Now().Add(2*time.Hour+2*time.Minute))
-	if resolved.Pending != "" {
-		t.Fatalf("gap not resolved: %+v", resolved)
-	}
-	after, _ := getEntry(db, 1)
+	after, _ := getEntry(db, 2)
 	if after != entry {
-		t.Fatal("gap resolution changed historical task hours")
+		t.Fatal("a later event changed historical task hours")
 	}
 	for _, excluded := range []string{`{"hook_event_name":"Stop"}`, `{"hook_event_name":"UserPromptSubmit","is_subagent":true}`, `{"hook_event_name":"UserPromptSubmit","synthetic":true}`} {
 		output, err := invokeHook(excluded)

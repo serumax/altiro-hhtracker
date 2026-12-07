@@ -26,8 +26,8 @@ Configure as an MCP server in your AI coding client (Claude Code, OpenCode, etc.
 ```
 
 `altiro-hhtracker install` detects Codex CLI, Claude Code and OpenCode and registers
-MCP for detected clients. Codex additionally receives a UserPromptSubmit context
-hook. The server injects its tracking instructions on connect. Installation failures
+MCP for detected clients. Codex and Claude Code additionally receive a UserPromptSubmit
+context hook. The server injects its tracking instructions on connect. Installation failures
 return a nonzero exit and report partial success; successful client changes remain.
 
 ## Tools
@@ -172,8 +172,17 @@ user's timezone for hour-entry timestamps.
 
 `altiro-hhtracker hook claude` gives Claude Code the same per-prompt context as the
 Codex hook. Claude's UserPromptSubmit input has no `turn_id`, so each prompt is
-identified by its arrival time. The installer does not add it yet; register it in
-`~/.claude/settings.json`:
+identified by its arrival time.
+
+`altiro-hhtracker install` registers this hook in `~/.claude/settings.json` (only when
+`~/.claude.json` exists, the same condition as the Claude MCP registration). It adds
+exactly one handler, in its own group under `hooks.UserPromptSubmit`, pointing at the
+installed executable. Other settings keys, events and handlers are preserved; an older
+copy of the handler is replaced rather than duplicated. Malformed JSON, invalid hook
+collections and symlinked settings files are refused without changes, and the file is
+written atomically. Reinstallation is idempotent.
+
+Manual fallback, if you prefer to manage the file yourself:
 
 ```json
 { "hooks": { "UserPromptSubmit": [ { "hooks": [
@@ -190,7 +199,8 @@ other handlers and unknown fields are retained. Malformed JSON, duplicate keys,
 invalid hook collections and symlink configuration files are refused unchanged.
 Codex hook preflight precedes its MCP registration; a later file-write failure is
 reported as partial, not silently rolled back. Reinstallation is idempotent.
-Claude retains its user-scoped registration; OpenCode JSON writes are atomic.
+Claude retains its user-scoped registration and receives the UserPromptSubmit hook
+(see Claude Code hook); OpenCode JSON writes are atomic.
 
 Review and trust the new hook through Codex `/hooks`, then reload the client.
 The installer never changes trust or approval preferences. Command scripts must
@@ -214,8 +224,7 @@ not treated as authority. No Stop or SessionEnd closing hook is installed.
 This is contextual assistance, **not guaranteed native UI questioning** or a
 background timer. Desktop hook delivery, hook trust and the installed runtime still
 need a live smoke test; cloud-orchestrated hook execution is outside this local
-adapter. Claude/OpenCode retain instruction-driven tracking, not invented hook
-support. Codex human-task tracking does not imply Codex token/cost ingestion.
+adapter. OpenCode retains instruction-driven tracking, not invented hook support. Codex human-task tracking does not imply Codex token/cost ingestion.
 
 For a safe local check, run `go test ./... -count=1`; the executable integration
 test builds into a temporary directory and uses temporary HOME/database/config

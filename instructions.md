@@ -5,7 +5,7 @@ are separate. These rules apply to the root orchestrator: delegated agents repor
 their work to it and do not start, close, update, delete or manually record HH.
 This is a collaboration policy, not caller authentication. On confirmed human
 turns the root calls `hh_tracking` before task work. Reuse initialized project
-context across chats; silence never closes hours.
+context across chats. The project stopwatch stops itself after 30 minutes without human activity; only the user can end it earlier.
 
 ## Project context across chats
 
@@ -42,39 +42,25 @@ restarts and reused chats. It does not automatically start an hour entry.
 that project, not the current chat's task. Reuse only the entry ID you know belongs
 to the task; do not adopt an arbitrary open entry from another chat.
 
-## Two-hour continuity check
+## Project stopwatch
 
-On the next confirmed human interaction after at least 120 minutes without one
-in this project, while the project has an open entry, `hh_tracking` sets
-`pending="continuity"`. Without an open entry there are no running hours, so
-nothing is asked. The threshold can be configured. Only the chat that receives
-`ask=true` asks the continuity question: was the user still working on this
-project during the interval? Never block the request on it: first do or resume
-what the user asked, then ask at the end of your reply.
+Each project has one stopwatch. It starts when the project is initialized and
+again on a later confirmed human interaction while it is stopped. It keeps running
+while the human keeps interacting. It stops by itself after 30 minutes without
+human activity in the project, closing at the last human activity. Tool calls,
+bot activity, subagents and work in another project never keep it running.
 
-Silence alone is NOT evidence that human work stopped: never close, subtract,
-add or backdate hours on your own because of an idle interval. Only the user's
-answer decides. Bot/tool activity and work in another project do not reset this
-project's human clock.
+The user can end it at any time by saying the work is finished (for example
+"ya terminamos"); then call `hh_tracking(action="stop", ...)` and it stops at once.
+Stopping a stopped stopwatch changes nothing.
 
-Pending clarification remains until the human answers. Other chats and duplicate
-events must not ask again while a question claim is active. Claims expire after
-five minutes so another confirmed human interaction can recover an abandoned
-question. The owning chat can retrieve its claim token without asking again.
-If transport lost the original response, an owning chat may recover a still-pending
-question even when `ask=false`: require its own returned `claim_token` and confirm
-that the question was not already shown or answered. Never re-present a question
-already shown, copy another chat's token, or treat recovery as new human activity.
-Resolve a continuity question with `hh_tracking(action="resolve", ...,
-claim_token=<owning token>, worked=<answer>)` after the user answers:
+Telling the user: when a stopwatch starts, and when it stops by itself, say so in
+one line at the end of the reply, in the user's language. Never block the request
+on it, and never ask whether the user was working during an idle interval: the
+stopwatch simply stops at the last activity. Only the explicit stop ends it earlier.
 
-- `worked=true`: the user worked during the interval; the open entries keep running.
-- `worked=false`: the user did not work; each open entry of the project closes at
-  the last activity before the interval, and a new entry with the same task opens
-  at the moment the user came back. Example: last activity 11:30, back at 16:30,
-  answer "no": the entry from 09:00 closes at 11:30 and a new one starts at 16:30.
-
-If a token is expired or stale, check again.
+A project's stopwatch is independent of any other project's, so several projects
+can each have a running stopwatch at the same time.
 
 ## Task start and completion
 
